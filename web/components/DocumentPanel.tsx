@@ -36,6 +36,7 @@ export function DocumentPanel({ userId }: { userId: string }) {
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadDocuments = useCallback(
     () =>
@@ -85,11 +86,14 @@ export function DocumentPanel({ userId }: { userId: string }) {
     if (uploadError) return setError(`Upload failed: ${uploadError.message}`);
 
     // 3. Show it as "processing" right away, then ask the server to process it.
+    //    Same name as an existing document = next version (the server decides the real number).
+    const sameName = documents.filter((doc) => doc.name === file.name);
+    const nextVersion = Math.max(0, ...sameName.map((doc) => doc.version)) + 1;
     setDocuments((docs) => [
       {
         id: documentId,
         name: file.name,
-        version: 1,
+        version: nextVersion,
         status: "processing",
         page_count: null,
         created_at: new Date().toISOString(),
@@ -105,6 +109,20 @@ export function DocumentPanel({ userId }: { userId: string }) {
     } catch (err) {
       setError((err as Error).message);
     }
+    await loadDocuments();
+  }
+
+  // Deletes the document, all its versions, its chunks, and its files.
+  async function handleDelete(doc: DocumentRow) {
+    if (!window.confirm(`Delete "${doc.name}" and all its versions? This cannot be undone.`)) return;
+    setError(null);
+    setDeletingId(doc.id);
+    try {
+      await apiFetch(`/documents/${doc.id}`, { method: "DELETE" });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+    setDeletingId(null);
     await loadDocuments();
   }
 
@@ -137,9 +155,18 @@ export function DocumentPanel({ userId }: { userId: string }) {
       <ul className="space-y-2">
         {documents.map((doc) => (
           <li key={doc.id} className="rounded-md border border-zinc-200 bg-white p-3 text-sm">
-            <p className="truncate font-medium text-zinc-900" title={doc.name}>
-              {doc.name}
-            </p>
+            <div className="flex items-start justify-between gap-2">
+              <p className="truncate font-medium text-zinc-900" title={doc.name}>
+                {doc.name}
+              </p>
+              <button
+                onClick={() => handleDelete(doc)}
+                disabled={deletingId === doc.id || doc.status === "processing"}
+                className="shrink-0 text-xs text-zinc-500 hover:text-red-600 disabled:opacity-40"
+              >
+                {deletingId === doc.id ? "Deleting…" : "Delete"}
+              </button>
+            </div>
             <div className="mt-1 flex items-center gap-2 text-xs text-zinc-500">
               <span className={`rounded px-1.5 py-0.5 ${STATUS_STYLES[doc.status]}`}>
                 {doc.status}
