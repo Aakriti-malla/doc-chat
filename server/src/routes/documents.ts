@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { ingestDocument } from "../rag/ingest";
-import { STORAGE_BUCKET, supabaseAdmin } from "../supabase";
+import { ingestDocument } from "../rag/ingest.js";
+import { STORAGE_BUCKET, supabaseAdmin } from "../supabase.js";
 
 export const documentsRouter = Router();
 

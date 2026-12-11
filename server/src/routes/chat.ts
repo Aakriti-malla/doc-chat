@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { generateAnswer, NOT_FOUND_MESSAGE } from "../rag/answer";
-import { retrieveChunks } from "../rag/retrieve";
+import { generateAnswer, NOT_FOUND_MESSAGE } from "../rag/answer.js";
+import { retrieveChunks } from "../rag/retrieve.js";
 
 export const chatRouter = Router();
 

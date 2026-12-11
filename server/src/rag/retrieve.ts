@@ -1,5 +1,5 @@
-import { embedTexts } from "../gemini";
-import { supabaseAdmin } from "../supabase";
+import { embedTexts } from "../gemini.js";
+import { supabaseAdmin } from "../supabase.js";
 
 export type RetrievedChunk = {
   id: number;

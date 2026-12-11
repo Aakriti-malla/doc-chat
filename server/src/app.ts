@@ -1,15 +1,15 @@
 import express, { type ErrorRequestHandler } from "express";
 import cors from "cors";
-import { requireAuth } from "./middleware/requireAuth";
-import { chatRouter } from "./routes/chat";
-import { documentsRouter } from "./routes/documents";
+import { requireAuth } from "./middleware/requireAuth.js";
+import { chatRouter } from "./routes/chat.js";
+import { documentsRouter } from "./routes/documents.js";
 
 const app = express();
 
 // Only the frontend origin(s) listed in CORS_ORIGIN may call this API.
 const allowedOrigins = (process.env.CORS_ORIGIN ?? "http://localhost:3000")
   .split(",")
-  .map((origin) => origin.trim());
+  .map((origin) => origin.trim().replace(/\/+$/, "")); // browsers send origins without a trailing slash
 
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json({ limit: "1mb" }));

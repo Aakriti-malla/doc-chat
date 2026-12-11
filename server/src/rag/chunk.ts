@@ -1,4 +1,4 @@
-import type { PageText } from "./extract";
+import type { PageText } from "./extract.js";
 
 export type Chunk = { content: string; page: number; chunkIndex: number };
 

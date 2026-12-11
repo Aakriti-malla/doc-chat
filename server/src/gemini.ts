@@ -1,5 +1,5 @@
 import { ApiError, GoogleGenAI } from "@google/genai";
-import { env } from "./env";
+import { env } from "./env.js";
 
 // 30s timeout per request so a stuck call fails (and is retried) instead of hanging.
 export const ai = new GoogleGenAI({

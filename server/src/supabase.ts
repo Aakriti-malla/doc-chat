@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { env } from "./env";
+import { env } from "./env.js";
 
 // Server-only admin client. It uses the service-role key, which BYPASSES RLS,
 // so every query made with it must filter by the signed-in user's id.

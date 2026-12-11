@@ -1,7 +1,7 @@
-import { embedTexts } from "../gemini";
-import { STORAGE_BUCKET, supabaseAdmin } from "../supabase";
-import { chunkPages } from "./chunk";
-import { extractPages } from "./extract";
+import { embedTexts } from "../gemini.js";
+import { STORAGE_BUCKET, supabaseAdmin } from "../supabase.js";
+import { chunkPages } from "./chunk.js";
+import { extractPages } from "./extract.js";
 
 const INSERT_BATCH_SIZE = 100;
 

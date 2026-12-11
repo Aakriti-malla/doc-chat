@@ -1,5 +1,5 @@
-import { ai, withRetry } from "../gemini";
-import type { RetrievedChunk } from "./retrieve";
+import { ai, withRetry } from "../gemini.js";
+import type { RetrievedChunk } from "./retrieve.js";
 
 // The brief asked for gemini-2.5-flash, but Google no longer offers it to new API keys
 // (404 "no longer available to new users"). gemini-3.5-flash is its direct successor.
