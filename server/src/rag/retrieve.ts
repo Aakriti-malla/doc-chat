@@ -5,7 +5,7 @@ export type RetrievedChunk = {
   id: number;
   document_id: string;
   document_name: string;
-  page: number;
+  location: string;
   content: string;
   similarity: number;
 };

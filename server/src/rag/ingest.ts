@@ -1,13 +1,14 @@
+import { HttpError } from "../errors.js";
 import { embedTexts } from "../gemini.js";
 import { STORAGE_BUCKET, supabaseAdmin } from "../supabase.js";
-import { chunkPages } from "./chunk.js";
-import { extractPages } from "./extract.js";
+import { fileToChunks } from "./extract.js";
 
 const INSERT_BATCH_SIZE = 100;
+const MAX_FILE_BYTES = 20 * 1024 * 1024; // same limit as the Storage bucket
 
 type IngestInput = { documentId: string; userId: string; name: string; storagePath: string };
 
-// The upload pipeline: download -> extract text per page -> chunk -> embed -> store.
+// The upload pipeline: download -> parse (PDF/TXT/MD/CSV/JSON) into chunks -> embed -> store.
 // Each chunk is embedded exactly once, here, and never again.
 export async function ingestDocument({ documentId, userId, name, storagePath }: IngestInput) {
   // 1. Download the file the browser uploaded to Storage.
@@ -15,14 +16,12 @@ export async function ingestDocument({ documentId, userId, name, storagePath }: 
     .from(STORAGE_BUCKET)
     .download(storagePath);
   if (downloadError) throw new Error(`Could not download file: ${downloadError.message}`);
+  if (file.size > MAX_FILE_BYTES) throw new HttpError(413, "Files must be 20 MB or smaller.");
 
-  // 2. Extract text, page by page.
-  const { pageCount, pages } = await extractPages(new Uint8Array(await file.arrayBuffer()), name);
-
-  // 3. Split into chunks, each tagged with its page number.
-  const chunks = chunkPages(pages);
+  // 2-3. Parse the file into chunks, each tagged with its location (page, row range, or JSON path).
+  const { pageCount, chunks } = await fileToChunks(new Uint8Array(await file.arrayBuffer()), name);
   if (chunks.length === 0) {
-    throw new Error("No text found in this file. Scanned (image-only) PDFs are not supported.");
+    throw new HttpError(422, "No text found in this file. Scanned (image-only) PDFs are not supported.");
   }
 
   // 4. Embed every chunk (in batches).
@@ -36,7 +35,7 @@ export async function ingestDocument({ documentId, userId, name, storagePath }: 
     document_id: documentId,
     user_id: userId,
     content: chunk.content,
-    page: chunk.page,
+    location: chunk.location,
     chunk_index: chunk.chunkIndex,
     embedding: embeddings[i],
   }));

@@ -1,22 +1,23 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { apiFetch } from "@/lib/api";
+import { apiStream } from "@/lib/api";
 
 type Citation = {
   n: number;
   documentId: string;
   documentName: string;
-  page: number;
+  location: string; // "page 3", "rows 51–100", "$.users"
   content: string;
   similarity: number;
 };
 
 type Turn = {
   question: string;
-  answer?: string;
+  answer: string; // grows token by token while streaming
   citations?: Citation[];
   error?: string;
+  streaming: boolean;
 };
 
 // Right panel: ask a question, get an answer with [n] citations and a sources list.
@@ -33,20 +34,27 @@ export function ChatPanel() {
 
     setQuestion("");
     setLoading(true);
-    setTurns((t) => [...t, { question: q }]);
+    setTurns((t) => [...t, { question: q, answer: "", streaming: true }]);
 
-    let result: Partial<Turn>;
+    // Updates the newest turn (the one being answered).
+    const updateLast = (change: (turn: Turn) => Partial<Turn>) =>
+      setTurns((t) => t.map((turn, i) => (i === t.length - 1 ? { ...turn, ...change(turn) } : turn)));
+
     try {
-      result = await apiFetch<{ answer: string; citations: Citation[] }>("/chat", {
-        method: "POST",
-        body: JSON.stringify({ question: q }),
-      });
+      await apiStream(
+        "/chat",
+        { question: q },
+        {
+          onToken: (text) => updateLast((turn) => ({ answer: turn.answer + text })),
+          onCitations: (citations) => updateLast(() => ({ citations: citations as Citation[] })),
+          onDone: (answer) => updateLast(() => ({ answer })), // final, cleaned-up text
+        },
+      );
     } catch (err) {
-      result = { error: (err as Error).message };
+      updateLast(() => ({ error: (err as Error).message }));
     }
 
-    // Fill in the answer on the last turn.
-    setTurns((t) => t.map((turn, i) => (i === t.length - 1 ? { ...turn, ...result } : turn)));
+    updateLast(() => ({ streaming: false }));
     setLoading(false);
   }
 
@@ -67,12 +75,11 @@ export function ChatPanel() {
               {turn.question}
             </p>
 
-            {turn.error && <p className="text-sm text-red-600">{turn.error}</p>}
-            {!turn.error && turn.answer === undefined && (
+            {!turn.error && turn.streaming && !turn.answer && (
               <p className="text-sm text-zinc-500">Thinking…</p>
             )}
 
-            {turn.answer !== undefined && (
+            {turn.answer && (
               <div className="max-w-[90%] rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900">
                 <p className="whitespace-pre-wrap">
                   <AnswerText text={turn.answer} turnIndex={i} />
@@ -82,6 +89,8 @@ export function ChatPanel() {
                 )}
               </div>
             )}
+
+            {turn.error && <p className="text-sm text-red-600">{turn.error}</p>}
           </div>
         ))}
       </div>
@@ -108,7 +117,14 @@ export function ChatPanel() {
 
 // Renders the answer, turning each "[n]" into a small link that jumps to source n.
 function AnswerText({ text, turnIndex }: { text: string; turnIndex: number }) {
-  const parts = text.split(/(\[\d+\])/g);
+  // While streaming, "[1, 3]" hasn't been cleaned up by the server yet, so split it into "[1][3]" here too.
+  const normalized = text.replace(/\[(\d+(?:\s*,\s*\d+)+)\]/g, (_m, list: string) =>
+    list
+      .split(",")
+      .map((n) => `[${n.trim()}]`)
+      .join(""),
+  );
+  const parts = normalized.split(/(\[\d+\])/g);
   return (
     <>
       {parts.map((part, i) => {
@@ -128,7 +144,7 @@ function AnswerText({ text, turnIndex }: { text: string; turnIndex: number }) {
   );
 }
 
-// Sources panel: document name, page, and the exact chunk text that was used.
+// Sources panel: document name, location (page / rows / JSON path), and the exact chunk text used.
 function Sources({ citations, turnIndex }: { citations: Citation[]; turnIndex: number }) {
   return (
     <div className="mt-3 space-y-2 border-t border-zinc-100 pt-2">
@@ -140,7 +156,7 @@ function Sources({ citations, turnIndex }: { citations: Citation[]; turnIndex: n
           className="rounded-md bg-zinc-50 px-2 py-1 text-xs"
         >
           <summary className="cursor-pointer text-zinc-700">
-            <span className="font-medium">[{c.n}]</span> {c.documentName} · page {c.page}
+            <span className="font-medium">[{c.n}]</span> {c.documentName} · {c.location}
           </summary>
           <blockquote className="mt-1 whitespace-pre-wrap border-l-2 border-zinc-300 pl-2 text-zinc-600">
             {c.content}

@@ -18,6 +18,8 @@ const CONTENT_TYPES: Record<string, string> = {
   pdf: "application/pdf",
   txt: "text/plain",
   md: "text/markdown",
+  csv: "text/csv",
+  json: "application/json",
 };
 
 const STATUS_STYLES: Record<DocumentRow["status"], string> = {
@@ -69,7 +71,7 @@ export function DocumentPanel({ userId }: { userId: string }) {
     // 1. Check type and size in the browser (the bucket enforces the same rules).
     const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
     const contentType = CONTENT_TYPES[extension];
-    if (!contentType) return setError("Only PDF, TXT and MD files are supported.");
+    if (!contentType) return setError("Only PDF, TXT, MD, CSV and JSON files are supported.");
     if (file.size > MAX_BYTES) return setError("Files must be 20 MB or smaller.");
 
     // 2. Upload straight to Supabase Storage (avoids Vercel's 4.5 MB request limit).
@@ -138,14 +140,14 @@ export function DocumentPanel({ userId }: { userId: string }) {
           {uploading ? "Uploading…" : "Upload"}
           <input
             type="file"
-            accept=".pdf,.txt,.md"
+            accept=".pdf,.txt,.md,.csv,.json"
             className="hidden"
             onChange={handleFileChange}
             disabled={uploading}
           />
         </label>
       </div>
-      <p className="text-xs text-zinc-500">PDF, TXT or MD, up to 20 MB.</p>
+      <p className="text-xs text-zinc-500">PDF, TXT, MD, CSV or JSON, up to 20 MB.</p>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
       {documents.length === 0 && !error && (

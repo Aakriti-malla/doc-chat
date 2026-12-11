@@ -8,3 +8,15 @@
 body {
   @apply bg-zinc-50 font-sans text-zinc-900;
 }
+
+/* Tailwind v4 resets buttons to the default arrow cursor; every clickable button gets a pointer.
+   Disabled buttons keep the not-allowed cursor. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+}

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
+import { PageLoader } from "@/components/PageLoader";
 import { supabase } from "@/lib/supabase";
 
 // Client-side guard: shows children only when signed in, otherwise redirects to /login.
@@ -29,7 +30,7 @@ export function RequireAuth({ children }: { children: (session: Session) => Reac
   }, [router]);
 
   if (checking || !session) {
-    return <p className="p-6 text-sm text-zinc-500">Loading…</p>;
+    return <PageLoader />;
   }
 
   return <>{children(session)}</>;

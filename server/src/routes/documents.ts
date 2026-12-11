@@ -1,11 +1,12 @@
 import { Router } from "express";
+import { HttpError } from "../errors.js";
+import { ALLOWED_EXTENSIONS, fileExtension } from "../rag/extract.js";
 import { ingestDocument } from "../rag/ingest.js";
 import { STORAGE_BUCKET, supabaseAdmin } from "../supabase.js";
 
 export const documentsRouter = Router();
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ALLOWED_EXTENSIONS = [".pdf", ".txt", ".md"];
 
 // GET /documents: the signed-in user's documents, newest first.
 documentsRouter.get("/", async (req, res) => {
@@ -34,11 +35,11 @@ documentsRouter.post("/:id/process", async (req, res) => {
   const { name, storagePath } = req.body ?? {};
 
   // Validate input. The file must live in this user's folder for this document id.
-  const validName =
-    typeof name === "string" &&
-    name.length > 0 &&
-    name.length <= 200 &&
-    ALLOWED_EXTENSIONS.some((ext) => name.toLowerCase().endsWith(ext));
+  const validName = typeof name === "string" && name.length > 0 && name.length <= 200;
+  if (validName && !ALLOWED_EXTENSIONS.includes(fileExtension(name))) {
+    res.status(415).json({ error: "Only PDF, TXT, MD, CSV and JSON files are supported." });
+    return;
+  }
   const validPath =
     typeof storagePath === "string" &&
     storagePath.startsWith(`${userId}/${documentId}/`) &&
@@ -86,7 +87,7 @@ documentsRouter.post("/:id/process", async (req, res) => {
     const started = Date.now();
     const { pageCount, chunkCount } = await ingestDocument({ documentId, userId, name, storagePath });
     console.log(
-      `Processed "${name}" v${version}: ${pageCount} pages, ${chunkCount} chunks in ${Date.now() - started}ms`,
+      `Processed "${name}" v${version}: ${pageCount ?? "-"} pages, ${chunkCount} chunks in ${Date.now() - started}ms`,
     );
 
     // The new version is ready, so older versions (rows, chunks, files) are no longer needed.
@@ -119,7 +120,12 @@ documentsRouter.post("/:id/process", async (req, res) => {
       .eq("id", documentId)
       .eq("user_id", userId);
 
-    res.status(500).json({ error: `Processing failed: ${message}` });
+    // Only HttpError messages are user-safe; internal details stay in the server log above.
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.message });
+    } else {
+      res.status(500).json({ error: "We couldn't process this file. Please try again." });
+    }
   }
 });
 

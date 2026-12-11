@@ -1,10 +1,11 @@
 import type { PageText } from "./extract.js";
 
-export type Chunk = { content: string; page: number; chunkIndex: number };
+// location is shown in citations, e.g. "page 3", "rows 51–100", "$.users".
+export type Chunk = { content: string; location: string; chunkIndex: number };
 
 // We estimate tokens as characters / 4 (a common rule of thumb for English text).
 const CHARS_PER_TOKEN = 4;
-const CHUNK_CHARS = 800 * CHARS_PER_TOKEN; // ~800 tokens per chunk
+export const CHUNK_CHARS = 800 * CHARS_PER_TOKEN; // ~800 tokens per chunk
 const OVERLAP_CHARS = 100 * CHARS_PER_TOKEN; // ~100 tokens shared between neighbouring chunks
 
 // Splits each page into ~800-token chunks. Chunks never cross a page boundary,
@@ -20,7 +21,7 @@ export function chunkPages(pages: PageText[]): Chunk[] {
     if (!clean) continue; // skip blank pages
 
     for (const content of splitText(clean)) {
-      chunks.push({ content, page, chunkIndex: chunks.length });
+      chunks.push({ content, location: `page ${page}`, chunkIndex: chunks.length });
     }
   }
 
@@ -29,7 +30,7 @@ export function chunkPages(pages: PageText[]): Chunk[] {
 
 // Sliding window over the text: take CHUNK_CHARS, step back OVERLAP_CHARS, repeat.
 // Window edges are moved to the nearest space/newline so words aren't cut in half.
-function splitText(text: string): string[] {
+export function splitText(text: string): string[] {
   if (text.length <= CHUNK_CHARS) return [text];
 
   const pieces: string[] = [];

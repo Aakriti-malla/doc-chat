@@ -21,16 +21,33 @@ create table if not exists public.documents (
 
 create index if not exists documents_user_name_idx on public.documents (user_id, name);
 
--- 3. Chunks: pieces of a document's text, each with its page number and embedding
+-- 3. Chunks: pieces of a document's text, each with its location and embedding.
+--    location is human-readable and used in citations: "page 3" (PDF/TXT/MD),
+--    "rows 51–100" (CSV), or a top-level JSON path such as "$.users".
 create table if not exists public.chunks (
   id          bigint generated always as identity primary key,
   document_id uuid not null references public.documents (id) on delete cascade,
   user_id     uuid not null references auth.users (id) on delete cascade,
   content     text not null,
-  page        int  not null,
+  location    text not null,
   chunk_index int  not null,
   embedding   extensions.vector(768) not null
 );
+
+-- 3a. Migration for databases created before CSV/JSON support:
+--     replace the old integer `page` column with `location` ("page N"). Does nothing on new databases.
+alter table public.chunks add column if not exists location text;
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'chunks' and column_name = 'page'
+  ) then
+    update public.chunks set location = 'page ' || page where location is null;
+    alter table public.chunks drop column page;
+  end if;
+end $$;
+alter table public.chunks alter column location set not null;
 
 create index if not exists chunks_document_id_idx on public.chunks (document_id);
 create index if not exists chunks_user_id_idx on public.chunks (user_id);
@@ -65,7 +82,9 @@ create policy "Users read own chunks" on public.chunks
 
 -- 5. Similarity search, limited to one user's latest ready version of each document.
 --    Similarity = 1 - cosine distance (1.0 = identical meaning).
-create or replace function public.match_chunks(
+--    Dropped first because Postgres can't change a function's return columns in place.
+drop function if exists public.match_chunks(extensions.vector, uuid, int);
+create function public.match_chunks(
   query_embedding extensions.vector(768),
   match_user_id   uuid,
   match_count     int default 5
@@ -74,7 +93,7 @@ returns table (
   id            bigint,
   document_id   uuid,
   document_name text,
-  page          int,
+  location      text,
   content       text,
   similarity    float
 )
@@ -96,7 +115,7 @@ as $$
     c.id,
     c.document_id,
     l.name as document_name,
-    c.page,
+    c.location,
     c.content,
     1 - (c.embedding <=> query_embedding) as similarity
   from chunks c
@@ -110,11 +129,11 @@ $$;
 revoke execute on function public.match_chunks(extensions.vector, uuid, int) from public, anon, authenticated;
 grant  execute on function public.match_chunks(extensions.vector, uuid, int) to service_role;
 
--- 6. Private storage bucket: 20 MB max, PDF / TXT / MD only
+-- 6. Private storage bucket: 20 MB max, PDF / TXT / MD / CSV / JSON only
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'documents', 'documents', false, 20971520,
-  array['application/pdf', 'text/plain', 'text/markdown']
+  array['application/pdf', 'text/plain', 'text/markdown', 'text/csv', 'application/json']
 )
 on conflict (id) do update set
   public             = excluded.public,
