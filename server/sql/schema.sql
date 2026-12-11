@@ -39,6 +39,13 @@ create index if not exists chunks_user_id_idx on public.chunks (user_id);
 create index if not exists chunks_embedding_idx
   on public.chunks using hnsw (embedding extensions.vector_cosine_ops);
 
+-- 3b. Table privileges. Newer Supabase projects don't grant these automatically.
+--     service_role (the Express server) gets full access; signed-in users get read-only
+--     access, further limited to their own rows by the RLS policies below. anon gets nothing.
+grant usage on schema public to service_role, authenticated;
+grant select, insert, update, delete on public.documents, public.chunks to service_role;
+grant select on public.documents, public.chunks to authenticated;
+
 -- 4. Row Level Security
 -- The Express server uses the service-role key (which bypasses RLS) and always
 -- filters by user_id itself. RLS is the second safety net: with the public

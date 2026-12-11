@@ -1,0 +1,155 @@
+"use client";
+
+import { useCallback, useEffect, useState, type ChangeEvent } from "react";
+import { apiFetch } from "@/lib/api";
+import { supabase } from "@/lib/supabase";
+
+export type DocumentRow = {
+  id: string;
+  name: string;
+  version: number;
+  status: "processing" | "ready" | "failed";
+  page_count: number | null;
+  created_at: string;
+};
+
+const MAX_BYTES = 20 * 1024 * 1024; // 20 MB, same as the Storage bucket limit
+const CONTENT_TYPES: Record<string, string> = {
+  pdf: "application/pdf",
+  txt: "text/plain",
+  md: "text/markdown",
+};
+
+const STATUS_STYLES: Record<DocumentRow["status"], string> = {
+  processing: "bg-amber-100 text-amber-800",
+  ready: "bg-green-100 text-green-800",
+  failed: "bg-red-100 text-red-800",
+};
+
+async function fetchDocuments() {
+  const data = await apiFetch<{ documents: DocumentRow[] }>("/documents");
+  return data.documents;
+}
+
+// Left panel: upload a file and see each document's processing status.
+export function DocumentPanel({ userId }: { userId: string }) {
+  const [documents, setDocuments] = useState<DocumentRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  const loadDocuments = useCallback(
+    () =>
+      fetchDocuments()
+        .then(setDocuments)
+        .catch((err: Error) => setError(err.message)),
+    [],
+  );
+
+  useEffect(() => {
+    fetchDocuments()
+      .then(setDocuments)
+      .catch((err: Error) => setError(err.message));
+  }, []);
+
+  // While anything is processing, refresh the list every 3 seconds.
+  const anyProcessing = documents.some((doc) => doc.status === "processing");
+  useEffect(() => {
+    if (!anyProcessing) return;
+    const timer = setInterval(loadDocuments, 3000);
+    return () => clearInterval(timer);
+  }, [anyProcessing, loadDocuments]);
+
+  async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow choosing the same file again later
+    if (!file) return;
+    setError(null);
+
+    // 1. Check type and size in the browser (the bucket enforces the same rules).
+    const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const contentType = CONTENT_TYPES[extension];
+    if (!contentType) return setError("Only PDF, TXT and MD files are supported.");
+    if (file.size > MAX_BYTES) return setError("Files must be 20 MB or smaller.");
+
+    // 2. Upload straight to Supabase Storage (avoids Vercel's 4.5 MB request limit).
+    //    Path: {user_id}/{document_id}/{file name}
+    setUploading(true);
+    const documentId = crypto.randomUUID();
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const storagePath = `${userId}/${documentId}/${safeName}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from("documents")
+      .upload(storagePath, file, { contentType });
+    setUploading(false);
+    if (uploadError) return setError(`Upload failed: ${uploadError.message}`);
+
+    // 3. Show it as "processing" right away, then ask the server to process it.
+    setDocuments((docs) => [
+      {
+        id: documentId,
+        name: file.name,
+        version: 1,
+        status: "processing",
+        page_count: null,
+        created_at: new Date().toISOString(),
+      },
+      ...docs,
+    ]);
+
+    try {
+      await apiFetch(`/documents/${documentId}/process`, {
+        method: "POST",
+        body: JSON.stringify({ name: file.name, storagePath }),
+      });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+    await loadDocuments();
+  }
+
+  return (
+    <section className="flex flex-col gap-3 border-b border-zinc-200 p-4 md:border-b-0 md:border-r">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-zinc-900">Documents</h2>
+        <label
+          className={`cursor-pointer rounded-md bg-zinc-900 px-3 py-1.5 text-sm text-white hover:bg-zinc-700 ${
+            uploading ? "pointer-events-none opacity-50" : ""
+          }`}
+        >
+          {uploading ? "Uploading…" : "Upload"}
+          <input
+            type="file"
+            accept=".pdf,.txt,.md"
+            className="hidden"
+            onChange={handleFileChange}
+            disabled={uploading}
+          />
+        </label>
+      </div>
+      <p className="text-xs text-zinc-500">PDF, TXT or MD, up to 20 MB.</p>
+
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      {documents.length === 0 && !error && (
+        <p className="text-sm text-zinc-500">No documents yet.</p>
+      )}
+
+      <ul className="space-y-2">
+        {documents.map((doc) => (
+          <li key={doc.id} className="rounded-md border border-zinc-200 bg-white p-3 text-sm">
+            <p className="truncate font-medium text-zinc-900" title={doc.name}>
+              {doc.name}
+            </p>
+            <div className="mt-1 flex items-center gap-2 text-xs text-zinc-500">
+              <span className={`rounded px-1.5 py-0.5 ${STATUS_STYLES[doc.status]}`}>
+                {doc.status}
+              </span>
+              <span>v{doc.version}</span>
+              {doc.page_count !== null && <span>{doc.page_count} pages</span>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
