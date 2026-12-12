@@ -44,16 +44,26 @@ export async function embedTexts(texts: string[], taskType: EmbedTask): Promise<
   return vectors;
 }
 
-// Retries temporary failures with growing waits: rate limits (429), Google server errors
-// (500/503/504), and network problems (dropped connection, timeout). Other errors fail at once.
-export async function withRetry<T>(fn: () => Promise<T>, attempts = 4): Promise<T> {
+// True when Google says a quota is used up for a long time (e.g. the free tier's requests-per-day
+// limit). Retrying a few seconds later can't help, so we fail fast with a clear message instead.
+export function isQuotaExhausted(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 429) return false;
+  if (/PerDay/i.test(err.message)) return true;
+  const delaySeconds = Number(err.message.match(/retryDelay[^0-9]*(\d+)s/)?.[1] ?? 0);
+  return delaySeconds > 60;
+}
+
+// Retries temporary failures with growing waits: short rate limits (429), Google server errors
+// (500/503/504), and network problems (dropped connection, timeout). Fails at once on other errors,
+// on long quota exhaustion, and when the caller cancelled the request (signal aborted).
+export async function withRetry<T>(fn: () => Promise<T>, attempts = 4, signal?: AbortSignal): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await fn();
     } catch (err) {
       const retryable =
         err instanceof ApiError ? [429, 500, 503, 504].includes(err.status) : true; // non-API = network
-      if (!retryable || attempt >= attempts) throw err;
+      if (!retryable || isQuotaExhausted(err) || signal?.aborted || attempt >= attempts) throw err;
 
       const reason = err instanceof ApiError ? err.status : (err as Error).message;
       const waitMs = 2000 * 2 ** (attempt - 1); // 2s, 4s, 8s

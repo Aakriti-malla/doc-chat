@@ -1,8 +1,9 @@
 # Chat With Your Documents
 
-Upload PDFs, text, or Markdown files and ask questions about them. Every answer is grounded in your documents and
-cites its sources (`[1]`, `[2]` …), each linked to a document name, page number, and the exact passage used. If the
-answer isn't in your documents, the app says so instead of guessing.
+Upload PDF, text, Markdown, CSV, or JSON files and ask questions about them. Every answer streams in, is grounded
+in your documents, and cites its sources (`[1]`, `[2]` …). Each source links to a document name, a location (page,
+row range, or JSON path), and the exact passage used. If the answer isn't in your documents, the app says so
+instead of guessing.
 
 **Live demo:** https://chatwithdocweb.vercel.app
 
@@ -11,7 +12,7 @@ answer isn't in your documents, the app says so instead of guessing.
 | Frontend (`/web`) | Next.js (App Router) + Tailwind, deployed on Vercel |
 | Backend (`/server`) | Express 5 + TypeScript, deployed on Vercel as a serverless function |
 | Data | Supabase: Postgres + pgvector, Auth (email + password), private Storage |
-| AI | Google Gemini free tier: `gemini-embedding-001` (768-dim) and `gemini-3.5-flash` |
+| AI | Google Gemini free tier: `gemini-embedding-001` (768-dim) and `gemini-3.1-flash-lite` |
 
 The RAG pipeline is hand-written (no LangChain / LlamaIndex) so every step is visible in the code.
 
@@ -45,7 +46,7 @@ SUPABASE_SERVICE_ROLE_KEY=<service_role / secret key>    # server only, never in
 GEMINI_API_KEY=<AI Studio key>
 CORS_ORIGIN=http://localhost:3000                       # comma-separated list of allowed frontends
 # SIMILARITY_THRESHOLD=0.6                              # optional
-# GEMINI_CHAT_MODEL=gemini-3.1-flash-lite               # optional, if the default model is overloaded
+# GEMINI_CHAT_MODEL=gemini-3.5-flash                    # optional, overrides the default gemini-3.1-flash-lite
 ```
 
 `web/.env.local`
@@ -82,7 +83,7 @@ Vercel can't pick it up by mistake.
  UPLOAD                                                       ASK
  ──────                                                       ───
  Browser                                                      Browser
-   │ 1. check type (PDF/TXT/MD) and size (≤20 MB)               │ POST /chat { question }
+   │ 1. check type (PDF/TXT/MD/CSV/JSON), size (≤20 MB)         │ POST /chat { question, concise? }
    │ 2. upload file straight to Supabase Storage                ▼
    │    path: {user_id}/{doc_id}/{file}                      Express ── verify Supabase JWT ──▶ user_id
    │    (skips Vercel's 4.5 MB request limit)                   │
@@ -91,8 +92,8 @@ Vercel can't pick it up by mistake.
  Express ── verify Supabase JWT ──▶ user_id                  match_chunks(): top 5 by cosine similarity,
    │ create row: status = processing, version = n+1           this user only, latest ready version only
    │ download file from Storage                                 │
-   │ extract text per page (unpdf)                              │ drop chunks below 0.6 similarity
-   │ chunk: ~800 tokens, ~100 overlap, never across pages       │ cap context at ~3,000 tokens
+   │ parse by type: PDF per page (unpdf), CSV (papaparse),      │ drop chunks below 0.6 similarity
+   │   JSON (path: value lines); chunk to ~800 tokens            │ cap context at ~3,000 tokens
    │ embed in batches (RETRIEVAL_DOCUMENT, 768 dims)            │
    │ insert chunks + embeddings (pgvector, HNSW index)          ├── nothing left? ──▶ "I couldn't find this in
    │ status = ready (or failed)                                 │                      your documents." (no LLM call)
@@ -101,15 +102,16 @@ Vercel can't pick it up by mistake.
  Postgres: documents ─< chunks (ON DELETE CASCADE)            "cite [n] for every claim", temp 0.2, 500 tokens max
                                                                 │
                                                                 ▼
-                                                             { answer, citations[] } ──▶ answer with [n] badges
-                                                             + sources panel (doc name, page, quoted chunk)
+                                                             SSE stream: tokens ─▶ citations ─▶ done
+                                                             ──▶ answer with [n] badges + context cards
+                                                                 (doc name, location, quoted chunk)
 ```
 
 ### Trust and citations
 - The model sees only the retrieved excerpts, numbered `[1]…[n]`, and is told to cite every claim and use no
   outside knowledge.
 - The server returns only the sources the answer actually cites, keeping their numbers. Each citation carries
-  the document name, page, similarity score, and the exact chunk text, which the UI shows in a sources panel.
+  the document name, location, similarity score, and the exact chunk text, which the UI shows as context cards.
 - **"Not found" happens in two places:** if no chunk clears the similarity threshold, the LLM is never called.
   If the model judges the excerpts insufficient, it must reply with the exact not-found sentence, and the server
   then returns no citations.
@@ -139,6 +141,49 @@ Vercel can't pick it up by mistake.
 - Single-turn: no chat history is sent.
 - Every chat request logs `tokens in / out / thinking` to the server console.
 
+### CSV and JSON chunking
+- **CSV** (`papaparse`): up to ~50 rows per chunk, and **the header row is repeated in every chunk**, so each chunk
+  makes sense on its own (the model sees column names next to the values). A chunk holds fewer rows when rows are
+  long, to stay near ~800 tokens, because Gemini's embedding input is capped at about 2,048 tokens. Location =
+  data row range, e.g. `rows 51–100`.
+- **JSON**: invalid JSON is rejected with a clear message. Valid JSON is flattened to readable `path: value` lines
+  (`users[0].name: Ana`), grouped by top-level path, and packed into ~800-token chunks. Location = top-level path,
+  e.g. `$.users`, or a range like `$[0] – $[67]` for a top-level array. Nesting deeper than 100 levels is rejected.
+- **File checks on both sides:** the browser checks extension and size before uploading. The server rejects other
+  extensions (415) and checks the content: a `.pdf` must start with the PDF signature, text formats must be valid
+  UTF-8, and files must be ≤ 20 MB.
+- `chunks.location` (text) replaced the old `chunks.page` column; existing PDF chunks were migrated to `page N`.
+  Versioning and delete work by file name, so they behave the same for every type.
+
+### Streaming
+- `POST /chat` answers with **Server-Sent Events**: each token as it arrives, then `event: citations`, then
+  `event: done` with the final, cleaned-up answer. The browser reads it with `fetch` + `ReadableStream`, because
+  `EventSource` can't send a POST body or an `Authorization` header.
+- Retrieval runs before the stream starts, so its errors are still normal JSON responses. The "not found" shortcut
+  streams the same events without calling the model.
+- If the browser disconnects, the server aborts the Gemini request, so no tokens are spent on an answer nobody
+  reads.
+- `concise: true` ("Make shorter") adds a 3-sentence limit to the end of the user message. It isn't in the system
+  prompt, because there a question asking for detail overrode it in testing.
+
+### UI choices
+- **One conversation column** (`max-w-3xl`) with the composer docked at the bottom. Documents live in a collapsible
+  left drawer: open by default on wide screens, an overlay with a backdrop on phones.
+- **Answers** are white cards next to a gradient assistant avatar; questions are gray bubbles on the right. A
+  three-dot typing indicator shows only until the first token arrives. Under each finished answer: **Copy** (with a
+  toast), **Regenerate**, and **Make shorter**.
+- **Citations** are small numbered badges in the text. Clicking one opens its **context card** (document, location,
+  snippet), which expands to the full chunk.
+- **Colour has jobs:** the indigo→violet gradient appears only on the assistant avatar and the send button, green
+  only on "ready" badges, blue only on citation badges and info backgrounds. All text uses colours that meet WCAG AA
+  contrast (`#111827`, `#374151`, indigo `#4F46E5`, green `#047857`); the lighter palette colours are used only for
+  backgrounds, borders, and icons.
+- **Accessibility:** the thread is a `role="log"` live region (`aria-busy` while streaming, so screen readers read
+  the finished answer instead of every token). Icon-only buttons have `aria-label`s, every focusable element gets a
+  visible indigo focus ring, and with `prefers-reduced-motion` there is no pulse, spin, or fade.
+- **No invented content:** no suggested prompts, sample questions, or placeholder data. Only the user's own
+  documents and answers appear.
+
 ### API
 | Method | Path | Purpose |
 |---|---|---|
@@ -146,7 +191,7 @@ Vercel can't pick it up by mistake.
 | GET | `/documents` | List the user's documents with status, version, page count |
 | POST | `/documents/:id/process` | `{ name, storagePath }`: process a file already uploaded to Storage |
 | DELETE | `/documents/:id` | Hard-delete the document and all its versions |
-| POST | `/chat` | `{ question }` → `{ answer, citations[] }` (non-streaming) |
+| POST | `/chat` | `{ question, concise? }` → Server-Sent Events: token `data` events, then `event: citations`, then `event: done` (`event: error` if it fails mid-stream) |
 
 ---
 
@@ -154,7 +199,7 @@ Vercel can't pick it up by mistake.
 
 | Decision | Why | Cost |
 |---|---|---|
-| **`gemini-3.5-flash` instead of the specified `gemini-2.5-flash`** | Google returns 404 "no longer available to new users" for 2.5 Flash and 2.5 Flash-Lite on new API keys. 3.5 Flash is the direct successor. | Overloaded at times (503) during testing. `GEMINI_CHAT_MODEL` lets you switch to e.g. `gemini-3.1-flash-lite` without a code change. |
+| **`gemini-3.1-flash-lite` instead of the specified `gemini-2.5-flash`** | Google returns 404 "no longer available to new users" for 2.5 Flash and 2.5 Flash-Lite on new API keys. Its successor, 3.5 Flash, allowed only 20 free requests per day on this project. Flash-Lite passed the same grounding, citation, not-found, injection, and concise tests. | A smaller model; answers can be less nuanced. `GEMINI_CHAT_MODEL` switches models without a code change. |
 | **Browser uploads straight to Storage** | Vercel functions reject request bodies over 4.5 MB. | Two steps (upload, then process), so a file can be uploaded but never processed (see risks). |
 | **Processing runs inside the `POST /process` request** | No queue or worker to run or pay for; simplest thing that works on Vercel. | Bounded by the function time limit (300s on Hobby). Very large PDFs could time out. |
 | **Chunk by page, then ~800 tokens / ~100 overlap** | Every chunk has exactly one page number, so citations are precise. | Sentences that span a page break are split, and tiny pages make tiny chunks. |
@@ -162,7 +207,7 @@ Vercel can't pick it up by mistake.
 | **Similarity threshold 0.6** | Measured with `gemini-embedding-001`: related questions scored ~0.70–0.78, unrelated ~0.52–0.61. | Tuned on a small sample. Too high misses real answers, too low lets in noise. The model's own "not found" is the second line of defence. Configurable via `SIMILARITY_THRESHOLD`. |
 | **Server uses the service-role key + explicit `user_id` filters, with RLS as a backstop** | Simple server code; RLS still protects the data if the anon key is misused. | Privacy depends on every server query filtering by `user_id`, which has to be done by hand. |
 | **Auth check calls `supabase.auth.getUser(token)`** | Always correct, catches revoked sessions, no JWT secret to manage. | One extra network round-trip per request. |
-| **Client-side route guard on `/`** | Keeps auth in one place (supabase-js); real protection is server-side. | A signed-out user briefly sees "Loading…" before the redirect. |
+| **Client-side route guard on `/`** | Keeps auth in one place (supabase-js); real protection is server-side. | A signed-out user briefly sees a spinner before the redirect. |
 | **`hnsw.iterative_scan` in `match_chunks`** | The HNSW index finds nearest neighbours *before* the `user_id` filter, so without it a user could get fewer than 5 results. | Requires pgvector ≥ 0.8 (Supabase has it). |
 | **Retrieval uses the latest *ready* version** | A document stays searchable while its new version processes. | Briefly, an answer can come from the old version. |
 | **Retries with backoff (429/5xx/network) and a 30s timeout on Gemini calls** | The free tier often returns 503 "high demand". | In the worst case (4 attempts × 30s timeout + backoff) a request can take ~2 minutes before failing with a clear message. |
@@ -176,8 +221,6 @@ Scope was set by a less-than-24-hour deadline: a small, working, honest v1 first
 - **Chat memory / follow-up questions.** Each question is answered on its own, which keeps prompts small and
   answers traceable to sources. Adding it means sending condensed history or rewriting follow-ups into standalone
   questions.
-- **Streaming answers.** Answers are capped at 500 tokens, so the wait is short. Streaming plus citations
-  complicates both the server and the UI.
 - **Table-aware PDF extraction and OCR.** `unpdf` extracts plain text. Proper table parsing or OCR for scanned
   PDFs needs heavier tools or paid APIs (see risks).
 - **Background job queue.** Processing happens inside the request; a queue (and retrying stuck jobs) is the next
@@ -203,9 +246,11 @@ Scope was set by a less-than-24-hour deadline: a small, working, honest v1 first
    with no row/column structure. Questions about tabular data (e.g. "Q3 revenue for region X") can be answered
    wrongly or reported as not found. Scanned (image-only) PDFs have no text at all; they fail with a clear
    message.
-3. **Rate limits and availability.** Free-tier Gemini has per-minute and per-day request and token limits, and
-   during development the chat model often returned 503 "high demand". Large uploads embed many chunks and can
-   hit the limits. Retries help, but a heavy upload or many users at once can still fail.
+3. **Rate limits and availability.** Free-tier Gemini has per-minute and per-day request and token limits, set per
+   project and per model, and Google doesn't publish them in its docs (see https://aistudio.google.com/rate-limit
+   while signed in). `gemini-3.5-flash` allowed only **20 requests per day** on this project, which a reviewer
+   could use up in minutes. During development the models also often returned 503 "high demand". Short limits are
+   retried; a used-up daily quota fails at once with "The AI service's free daily limit has been reached".
 4. **Prompt injection.** Document text is untrusted: it is wrapped in `<excerpt>` delimiters (with fake delimiters
    inside the text neutralised), and the system prompt tells the model to ignore instructions found inside
    documents. In testing, an injected "ignore all previous instructions" chunk was treated as data. This lowers
@@ -217,6 +262,14 @@ Scope was set by a less-than-24-hour deadline: a small, working, honest v1 first
    `processing` with no automatic recovery; delete it and upload a smaller file.
 7. **Free-tier infrastructure.** Supabase pauses free projects after a period of inactivity, so the first request
    after a pause fails until the project is resumed from the dashboard.
+8. **Large CSVs.** A 20 MB CSV can become thousands of chunks. Every chunk is embedded at upload, so a large file can
+   run past the 300s Vercel limit (leaving the document stuck in `processing`) or use up the embedding quota. Vector
+   search is also weak at whole-table questions ("total revenue", "average price"): retrieval returns at most 5
+   chunks of ~50 rows, so answers can only cover those rows, not the full table.
+9. **Deeply nested JSON.** Each value becomes one `path: value` line, so deep nesting gives long, repetitive paths
+   that use up tokens and dilute the embedding. A chunk is labelled with its top-level path only, so citations for
+   deep data are coarse. Nesting past 100 levels is rejected, and very large top-level objects span several chunks
+   with the same location.
 
 ---
 
@@ -224,6 +277,6 @@ Scope was set by a less-than-24-hour deadline: a small, working, honest v1 first
 
 ```
 web/      Next.js app: /login, /signup, / (documents + chat)
-server/   Express API: src/app.ts (routes), src/rag/ (extract, chunk, ingest, retrieve, answer), sql/schema.sql
+server/   Express API: src/app.ts (routes), src/rag/ (extract, chunk, csv, json, ingest, retrieve, answer), sql/schema.sql
 AI_NOTES.md   Log of mistakes the AI assistant made during the build and how each was caught
 ```

@@ -101,8 +101,8 @@ export function AuthForm({ mode }: Props) {
   }
 
   const inputClass = (field: Field) =>
-    `w-full rounded-md border px-3 py-2 text-zinc-900 outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/30 ${
-      visibleError(field) ? "border-red-600" : "border-zinc-300 focus:border-zinc-500"
+    `w-full rounded-md border px-3 py-2 text-ink focus-visible:border-brand ${
+      visibleError(field) ? "border-red-600" : "border-zinc-300"
     }`;
 
   return (
@@ -112,12 +112,12 @@ export function AuthForm({ mode }: Props) {
         noValidate
         className="w-full max-w-sm space-y-4 rounded-lg border border-zinc-200 bg-white p-6 shadow-sm"
       >
-        <h1 className="text-xl font-semibold text-zinc-900">
+        <h1 className="text-xl font-semibold text-ink">
           {isLogin ? "Log in" : "Create an account"}
         </h1>
 
         <div className="space-y-1">
-          <label htmlFor="email" className="block text-sm text-zinc-700">
+          <label htmlFor="email" className="block text-sm text-ink-muted">
             Email
           </label>
           <input
@@ -139,7 +139,7 @@ export function AuthForm({ mode }: Props) {
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="password" className="block text-sm text-zinc-700">
+          <label htmlFor="password" className="block text-sm text-ink-muted">
             Password
           </label>
           <div className="relative">
@@ -159,7 +159,7 @@ export function AuthForm({ mode }: Props) {
               onClick={() => setShowPassword((show) => !show)}
               aria-label={showPassword ? "Hide password" : "Show password"}
               aria-pressed={showPassword}
-              className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-md text-zinc-500 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-zinc-900"
+              className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-md text-ink-muted hover:text-ink"
             >
               {showPassword ? <EyeOffIcon /> : <EyeIcon />}
             </button>
@@ -185,15 +185,15 @@ export function AuthForm({ mode }: Props) {
         <button
           type="submit"
           disabled={!canSubmit}
-          className="flex w-full items-center justify-center gap-2 rounded-md bg-zinc-900 px-3 py-2 text-white hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-brand px-3 py-2 font-medium text-white hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading && <Spinner />}
           {loading ? (isLogin ? "Logging in…" : "Creating account…") : isLogin ? "Log in" : "Sign up"}
         </button>
 
-        <p className="text-center text-sm text-zinc-600">
+        <p className="text-center text-sm text-ink-muted">
           {isLogin ? "No account? " : "Already have an account? "}
-          <Link href={isLogin ? "/signup" : "/login"} className="font-medium text-zinc-900 underline">
+          <Link href={isLogin ? "/signup" : "/login"} className="font-medium text-brand underline">
             {isLogin ? "Sign up" : "Log in"}
           </Link>
         </p>

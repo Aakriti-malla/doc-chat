@@ -1,4 +1,5 @@
 import { Router, type Response } from "express";
+import { isQuotaExhausted } from "../gemini.js";
 import { NOT_FOUND_MESSAGE, streamAnswer } from "../rag/answer.js";
 import { retrieveChunks } from "../rag/retrieve.js";
 
@@ -6,6 +7,8 @@ export const chatRouter = Router();
 
 const MAX_QUESTION_CHARS = 1000;
 const BUSY_MESSAGE = "The AI service is busy or unavailable. Please try again.";
+const QUOTA_MESSAGE = "The AI service's free daily limit has been reached. Please try again later.";
+const friendlyAiError = (err: unknown) => (isQuotaExhausted(err) ? QUOTA_MESSAGE : BUSY_MESSAGE);
 
 // Writes one Server-Sent Event. Without a name it's a plain "message" event (used for tokens).
 function sendEvent(res: Response, event: string | null, data: unknown) {
@@ -34,7 +37,7 @@ chatRouter.post("/", async (req, res) => {
     chunks = await retrieveChunks(req.userId!, question);
   } catch (err) {
     console.error("[chat] retrieval failed:", err instanceof Error ? err.message : err);
-    res.status(502).json({ error: BUSY_MESSAGE });
+    res.status(isQuotaExhausted(err) ? 429 : 502).json({ error: friendlyAiError(err) });
     return;
   }
 
@@ -74,7 +77,7 @@ chatRouter.post("/", async (req, res) => {
       console.log("[chat] client disconnected; stopped generating");
     } else {
       console.error("[chat] generation failed:", err instanceof Error ? err.message : err);
-      sendEvent(res, "error", { error: BUSY_MESSAGE });
+      sendEvent(res, "error", { error: friendlyAiError(err) });
     }
   }
   res.end();

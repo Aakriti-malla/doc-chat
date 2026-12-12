@@ -5,7 +5,7 @@ export function PageLoader() {
     <div role="status" className="flex flex-1 items-center justify-center">
       <span
         aria-hidden="true"
-        className="h-8 w-8 rounded-full border-4 border-zinc-300 border-t-zinc-900 motion-safe:animate-spin"
+        className="h-8 w-8 rounded-full border-4 border-brand/20 border-t-brand motion-safe:animate-spin"
       />
       <span className="sr-only">Loading…</span>
     </div>

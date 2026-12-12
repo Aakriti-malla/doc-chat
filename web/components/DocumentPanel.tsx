@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ChangeEvent } from "react";
+import { CloseIcon } from "@/components/icons";
 import { apiFetch } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
 
@@ -23,9 +24,9 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 const STATUS_STYLES: Record<DocumentRow["status"], string> = {
-  processing: "bg-amber-100 text-amber-800",
-  ready: "bg-green-100 text-green-800",
-  failed: "bg-red-100 text-red-800",
+  processing: "border-amber-300 bg-amber-50 text-amber-800",
+  ready: "border-ready/40 bg-ready/10 text-ready-text",
+  failed: "border-red-300 bg-red-50 text-red-700",
 };
 
 async function fetchDocuments() {
@@ -33,8 +34,8 @@ async function fetchDocuments() {
   return data.documents;
 }
 
-// Left panel: upload a file and see each document's processing status.
-export function DocumentPanel({ userId }: { userId: string }) {
+// Documents drawer: upload a file and see each document's processing status.
+export function DocumentPanel({ userId, onClose }: { userId: string; onClose: () => void }) {
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -129,48 +130,61 @@ export function DocumentPanel({ userId }: { userId: string }) {
   }
 
   return (
-    <section className="flex flex-col gap-3 border-b border-zinc-200 p-4 md:border-b-0 md:border-r">
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-zinc-900">Documents</h2>
-        <label
-          className={`cursor-pointer rounded-md bg-zinc-900 px-3 py-1.5 text-sm text-white hover:bg-zinc-700 ${
-            uploading ? "pointer-events-none opacity-50" : ""
-          }`}
-        >
-          {uploading ? "Uploading…" : "Upload"}
-          <input
-            type="file"
-            accept=".pdf,.txt,.md,.csv,.json"
-            className="hidden"
-            onChange={handleFileChange}
-            disabled={uploading}
-          />
-        </label>
+    <section className="flex flex-col gap-3 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-ink">Documents</h2>
+        <div className="flex items-center gap-1">
+          {/* The file input is visually hidden but stays focusable, so the label works with the keyboard. */}
+          <label
+            className={`cursor-pointer rounded-md bg-brand px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-dark has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand ${
+              uploading ? "pointer-events-none opacity-50" : ""
+            }`}
+          >
+            {uploading ? "Uploading…" : "Upload"}
+            <input
+              type="file"
+              accept=".pdf,.txt,.md,.csv,.json"
+              className="sr-only"
+              onChange={handleFileChange}
+              disabled={uploading}
+            />
+          </label>
+          <button
+            onClick={onClose}
+            aria-label="Close documents"
+            className="rounded-md p-1.5 text-ink-muted hover:bg-zinc-100 hover:text-ink"
+          >
+            <CloseIcon className="h-4 w-4" />
+          </button>
+        </div>
       </div>
-      <p className="text-xs text-zinc-500">PDF, TXT, MD, CSV or JSON, up to 20 MB.</p>
+      <p className="text-xs text-ink-muted">PDF, TXT, MD, CSV or JSON, up to 20 MB.</p>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      {documents.length === 0 && !error && (
-        <p className="text-sm text-zinc-500">No documents yet.</p>
+      {error && (
+        <p role="alert" className="text-sm text-red-700">
+          {error}
+        </p>
       )}
+      {documents.length === 0 && !error && <p className="text-sm text-ink-muted">No documents yet.</p>}
 
       <ul className="space-y-2">
         {documents.map((doc) => (
-          <li key={doc.id} className="rounded-md border border-zinc-200 bg-white p-3 text-sm">
+          <li key={doc.id} className="rounded-lg border border-zinc-200 bg-white p-3 text-sm">
             <div className="flex items-start justify-between gap-2">
-              <p className="truncate font-medium text-zinc-900" title={doc.name}>
+              <p className="truncate font-medium text-ink" title={doc.name}>
                 {doc.name}
               </p>
               <button
                 onClick={() => handleDelete(doc)}
                 disabled={deletingId === doc.id || doc.status === "processing"}
-                className="shrink-0 text-xs text-zinc-500 hover:text-red-600 disabled:opacity-40"
+                aria-label={`${deletingId === doc.id ? "Deleting" : "Delete"} ${doc.name}`}
+                className="shrink-0 rounded px-1 text-xs text-ink-muted hover:text-red-700 disabled:opacity-40"
               >
                 {deletingId === doc.id ? "Deleting…" : "Delete"}
               </button>
             </div>
-            <div className="mt-1 flex items-center gap-2 text-xs text-zinc-500">
-              <span className={`rounded px-1.5 py-0.5 ${STATUS_STYLES[doc.status]}`}>
+            <div className="mt-1 flex items-center gap-2 text-xs text-ink-muted">
+              <span className={`rounded-full border px-2 py-0.5 font-medium ${STATUS_STYLES[doc.status]}`}>
                 {doc.status}
               </span>
               <span>v{doc.version}</span>

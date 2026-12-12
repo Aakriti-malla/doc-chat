@@ -23,8 +23,9 @@ reproduced verbatim at the end.
 - **`typeRoots` in `server/tsconfig.json`** is a workaround for vercel/vercel#17846. Don't remove it.
 - **Database changes** go in `server/sql/schema.sql`, which must stay re-runnable. New tables need explicit
   `GRANT`s, because Supabase no longer grants table privileges automatically.
-- **Chat model:** `gemini-3.5-flash` (2.5 Flash is unavailable to new API keys), with thinking turned off so the
-  500-token output budget goes to the answer. It can be overridden with `GEMINI_CHAT_MODEL`.
+- **Chat model:** `gemini-3.1-flash-lite`. 2.5 Flash is unavailable to new API keys, and 3.5 Flash allowed only
+  20 free requests/day on this project. Thinking is turned off so the 500-token output budget goes to the answer.
+  It can be overridden with `GEMINI_CHAT_MODEL`.
 - **Next.js:** this is a newer Next.js than most training data. Read `web/AGENTS.md` and
   `web/node_modules/next/dist/docs/` before changing framework code.
 
@@ -65,7 +66,7 @@ You are my pair programmer. I'm new to AI engineering. Keep code simple, readabl
 - Deploy both to Vercel as two separate projects (web + server). Express runs as a Vercel serverless function.
 - Free tiers only, no paid APIs:
   - Supabase (Postgres + pgvector, Auth, Storage)
-  - Google Gemini API free tier: `gemini-2.5-flash` for chat, `gemini-embedding-001` for embeddings (768 dims)
+  - Google Gemini API free tier: `gemini-3.1-flash-lite` for chat, `gemini-embedding-001` for embeddings (768 dims)
 - No ready-made "chat with docs" templates and no LangChain/LlamaIndex. Write the RAG pipeline by hand so I understand it.
 - No secrets in the repo. Use `.env.local` / `.env`, plus `.env.example` files committed with placeholders.
 
@@ -115,8 +116,3 @@ You are my pair programmer. I'm new to AI engineering. Keep code simple, readabl
 
 ```
 
-### Deviations from the prompt (and why)
-- **Chat model:** `gemini-3.5-flash` instead of `gemini-2.5-flash`. 2.5 Flash returns 404 "no longer available to new
-  users" for new API keys.
-- **No `vercel.json`:** Vercel deploys Express with zero configuration from `server/src/app.ts`, and a
-  `vercel.json` naming a function path that doesn't match fails the build.

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { HttpError } from "../errors.js";
+import { isQuotaExhausted } from "../gemini.js";
 import { ALLOWED_EXTENSIONS, fileExtension } from "../rag/extract.js";
 import { ingestDocument } from "../rag/ingest.js";
 import { STORAGE_BUCKET, supabaseAdmin } from "../supabase.js";
@@ -123,6 +124,8 @@ documentsRouter.post("/:id/process", async (req, res) => {
     // Only HttpError messages are user-safe; internal details stay in the server log above.
     if (err instanceof HttpError) {
       res.status(err.status).json({ error: err.message });
+    } else if (isQuotaExhausted(err)) {
+      res.status(429).json({ error: "The AI service's free daily limit has been reached. Please try again later." });
     } else {
       res.status(500).json({ error: "We couldn't process this file. Please try again." });
     }
