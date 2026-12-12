@@ -13,7 +13,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 documentsRouter.get("/", async (req, res) => {
   const { data, error } = await supabaseAdmin
     .from("documents")
-    .select("id, name, version, status, page_count, created_at")
+    .select("id, name, version, status, page_count, size_bytes, chunk_count, created_at")
     .eq("user_id", req.userId!)
     .order("created_at", { ascending: false });
 
@@ -38,7 +38,7 @@ documentsRouter.post("/:id/process", async (req, res) => {
   // Validate input. The file must live in this user's folder for this document id.
   const validName = typeof name === "string" && name.length > 0 && name.length <= 200;
   if (validName && !ALLOWED_EXTENSIONS.includes(fileExtension(name))) {
-    res.status(415).json({ error: "Only PDF, TXT, MD, CSV and JSON files are supported." });
+    res.status(415).json({ error: "Only TXT, MD, CSV, JSON, HTML, PDF and DOCX files are supported." });
     return;
   }
   const validPath =

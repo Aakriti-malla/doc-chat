@@ -28,6 +28,47 @@ export function chunkPages(pages: PageText[]): Chunk[] {
   return chunks;
 }
 
+// For files without pages (DOCX, HTML): packs whole paragraphs into ~800-token chunks.
+// location = the paragraph range, e.g. "paragraphs 4–12" (numbered from 1 in reading order).
+// A single paragraph longer than a chunk is split with the sliding window.
+export function chunkParagraphs(text: string): Chunk[] {
+  const paragraphs = text
+    .split(/\n\s*\n/)
+    .map((p) => p.replace(/[ \t]+/g, " ").trim())
+    .filter((p) => p.length > 0);
+
+  const chunks: Chunk[] = [];
+  const push = (content: string, first: number, last: number) =>
+    chunks.push({
+      content,
+      location: first === last ? `paragraph ${first}` : `paragraphs ${first}–${last}`,
+      chunkIndex: chunks.length,
+    });
+
+  let current: string[] = [];
+  let first = 1;
+  const flush = (last: number) => {
+    if (current.length > 0) push(current.join("\n\n"), first, last);
+    current = [];
+  };
+
+  paragraphs.forEach((paragraph, i) => {
+    const number = i + 1;
+    if (paragraph.length > CHUNK_CHARS) {
+      flush(number - 1);
+      for (const piece of splitText(paragraph)) push(piece, number, number);
+      return;
+    }
+    const size = current.join("\n\n").length + paragraph.length + 2;
+    if (current.length > 0 && size > CHUNK_CHARS) flush(number - 1);
+    if (current.length === 0) first = number;
+    current.push(paragraph);
+  });
+  flush(paragraphs.length);
+
+  return chunks;
+}
+
 // Sliding window over the text: take CHUNK_CHARS, step back OVERLAP_CHARS, repeat.
 // Window edges are moved to the nearest space/newline so words aren't cut in half.
 export function splitText(text: string): string[] {

@@ -1,8 +1,8 @@
 # Chat With Your Documents
 
-Upload PDF, text, Markdown, CSV, or JSON files and ask questions about them. Every answer streams in, is grounded
-in your documents, and cites its sources (`[1]`, `[2]` …). Each source links to a document name, a location (page,
-row range, or JSON path), and the exact passage used. If the answer isn't in your documents, the app says so
+Upload PDF, Word (DOCX), HTML, text, Markdown, CSV, or JSON files and ask questions about them. Every answer
+streams in, is grounded in your documents, and cites its sources (`[1]`, `[2]` …). Each source links to a document
+name, a short snippet of the passage used, and its location (page, paragraphs, row range, or JSON path). If the answer isn't in your documents, the app says so
 instead of guessing.
 
 **Live demo:** https://chatwithdocweb.vercel.app
@@ -83,7 +83,7 @@ Vercel can't pick it up by mistake.
  UPLOAD                                                       ASK
  ──────                                                       ───
  Browser                                                      Browser
-   │ 1. check type (PDF/TXT/MD/CSV/JSON), size (≤20 MB)         │ POST /chat { question, concise? }
+   │ 1. check type (TXT/MD/CSV/JSON/HTML/PDF/DOCX), ≤20 MB      │ POST /chat { question, concise? }
    │ 2. upload file straight to Supabase Storage                ▼
    │    path: {user_id}/{doc_id}/{file}                      Express ── verify Supabase JWT ──▶ user_id
    │    (skips Vercel's 4.5 MB request limit)                   │
@@ -93,7 +93,8 @@ Vercel can't pick it up by mistake.
    │ create row: status = processing, version = n+1           this user only, latest ready version only
    │ download file from Storage                                 │
    │ parse by type: PDF per page (unpdf), CSV (papaparse),      │ drop chunks below 0.6 similarity
-   │   JSON (path: value lines); chunk to ~800 tokens            │ cap context at ~3,000 tokens
+   │   JSON (path: value lines), DOCX (mammoth),                │ cap context at ~3,000 tokens
+   │   HTML (html-to-text); chunk to ~800 tokens                │
    │ embed in batches (RETRIEVAL_DOCUMENT, 768 dims)            │
    │ insert chunks + embeddings (pgvector, HNSW index)          ├── nothing left? ──▶ "I couldn't find this in
    │ status = ready (or failed)                                 │                      your documents." (no LLM call)
@@ -103,15 +104,16 @@ Vercel can't pick it up by mistake.
                                                                 │
                                                                 ▼
                                                              SSE stream: tokens ─▶ citations ─▶ done
-                                                             ──▶ answer with [n] badges + context cards
-                                                                 (doc name, location, quoted chunk)
+                                                             ──▶ answer with [n] badges + source chips
+                                                                 (one per file: name + ~120-char snippet)
 ```
 
 ### Trust and citations
 - The model sees only the retrieved excerpts, numbered `[1]…[n]`, and is told to cite every claim and use no
   outside knowledge.
 - The server returns only the sources the answer actually cites, keeping their numbers. Each citation carries
-  the document name, location, similarity score, and the exact chunk text, which the UI shows as context cards.
+  the document name, location, similarity score, and the exact chunk text. The UI shows them as compact source
+  chips (see UI choices).
 - **"Not found" happens in two places:** if no chunk clears the similarity threshold, the LLM is never called.
   If the model judges the excerpts insufficient, it must reply with the exact not-found sentence, and the server
   then returns no citations.
@@ -141,7 +143,7 @@ Vercel can't pick it up by mistake.
 - Single-turn: no chat history is sent.
 - Every chat request logs `tokens in / out / thinking` to the server console.
 
-### CSV and JSON chunking
+### CSV, JSON, DOCX and HTML chunking
 - **CSV** (`papaparse`): up to ~50 rows per chunk, and **the header row is repeated in every chunk**, so each chunk
   makes sense on its own (the model sees column names next to the values). A chunk holds fewer rows when rows are
   long, to stay near ~800 tokens, because Gemini's embedding input is capped at about 2,048 tokens. Location =
@@ -149,9 +151,12 @@ Vercel can't pick it up by mistake.
 - **JSON**: invalid JSON is rejected with a clear message. Valid JSON is flattened to readable `path: value` lines
   (`users[0].name: Ana`), grouped by top-level path, and packed into ~800-token chunks. Location = top-level path,
   e.g. `$.users`, or a range like `$[0] – $[67]` for a top-level array. Nesting deeper than 100 levels is rejected.
+- **DOCX** (`mammoth`) and **HTML** (`html-to-text`, with scripts, styles, images and link URLs dropped) have no
+  pages, so their text is split into paragraphs, and whole paragraphs are packed into ~800-token chunks. Location =
+  paragraph range in reading order, e.g. `paragraphs 4–12`. Word tables come out as plain text, like PDF tables.
 - **File checks on both sides:** the browser checks extension and size before uploading. The server rejects other
-  extensions (415) and checks the content: a `.pdf` must start with the PDF signature, text formats must be valid
-  UTF-8, and files must be ≤ 20 MB.
+  extensions (415) and checks the content: a `.pdf` must start with the PDF signature, a `.docx` with the ZIP
+  signature, text formats (including HTML) must be valid UTF-8, and files must be ≤ 20 MB.
 - `chunks.location` (text) replaced the old `chunks.page` column; existing PDF chunks were migrated to `page N`.
   Versioning and delete work by file name, so they behave the same for every type.
 
@@ -169,15 +174,21 @@ Vercel can't pick it up by mistake.
 ### UI choices
 - **One conversation column** (`max-w-3xl`) with the composer docked at the bottom. Documents live in a collapsible
   left drawer: open by default on wide screens, an overlay with a backdrop on phones.
+- **Knowledge-base drawer:** two stat cards (documents, indexed chunks), an "Add knowledge" card (drag-and-drop or
+  browse, then "Upload and index"), and a list that scrolls on its own. Each row shows the file's real size and
+  chunk count (stored on the `documents` row at processing time). A badge appears only while processing or failed.
 - **Answers** are white cards next to a gradient assistant avatar; questions are gray bubbles on the right. A
   three-dot typing indicator shows only until the first token arrives. Under each finished answer: **Copy** (with a
   toast), **Regenerate**, and **Make shorter**.
-- **Citations** are small numbered badges in the text. Clicking one opens its **context card** (document, location,
-  snippet), which expands to the full chunk.
-- **Colour has jobs:** the indigo→violet gradient appears only on the assistant avatar and the send button, green
-  only on "ready" badges, blue only on citation badges and info backgrounds. All text uses colours that meet WCAG AA
-  contrast (`#111827`, `#374151`, indigo `#4F46E5`, green `#047857`); the lighter palette colours are used only for
-  backgrounds, borders, and icons.
+- **Citations** are small numbered badges in the text. Under the answer, each cited **file** gets one compact
+  **source chip**: file name, its `[n]` numbers, and the first ~120 characters of its best-matching chunk. Clicking a
+  badge highlights its chip; the location (page, rows, path) is in the chip's tooltip.
+- **Why snippets, not full chunks:** a chunk is up to ~800 tokens, so showing five of them buried the answer. A short
+  snippet is enough to recognise the source, and one chip per file avoids repeating the same document.
+- **Colour has jobs:** the indigo→violet gradient appears only on the assistant avatar and the send button, solid
+  indigo on primary actions and file icons, blue only on citation badges, red only on failures. All text uses
+  colours that meet WCAG AA contrast on its background (`#111827`, `#374151`, gray `#6B7280` on white only, indigo
+  `#4F46E5`, red `#B91C1C`); the lighter palette colours are used only for backgrounds, borders, and icons.
 - **Accessibility:** the thread is a `role="log"` live region (`aria-busy` while streaming, so screen readers read
   the finished answer instead of every token). Icon-only buttons have `aria-label`s, every focusable element gets a
   visible indigo focus ring, and with `prefers-reduced-motion` there is no pulse, spin, or fade.
@@ -242,7 +253,7 @@ Scope was set by a less-than-24-hour deadline: a small, working, honest v1 first
    products and may be seen by human reviewers. Document excerpts and questions are sent to Gemini, so **don't
    upload confidential or personal documents** to this deployment. A paid tier (or another provider) is needed
    for real private data.
-2. **Table extraction quality.** PDF tables come out as flattened text: cells separated by spaces or newlines,
+2. **Table extraction quality.** PDF and Word tables come out as flattened text: cells separated by spaces or newlines,
    with no row/column structure. Questions about tabular data (e.g. "Q3 revenue for region X") can be answered
    wrongly or reported as not found. Scanned (image-only) PDFs have no text at all; they fail with a clear
    message.

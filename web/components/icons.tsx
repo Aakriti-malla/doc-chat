@@ -60,9 +60,3 @@ export const ShortenIcon = (p: IconProps) => (
     <path d="M4 7h16M4 12h10M4 17h6" />
   </Svg>
 );
-
-export const ChevronIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M6 9l6 6 6-6" />
-  </Svg>
-);

@@ -64,7 +64,7 @@ function Home({ session }: { session: Session }) {
         <aside
           id="documents-drawer"
           aria-label="Documents"
-          className={`absolute inset-y-0 left-0 z-30 w-80 max-w-[85vw] overflow-y-auto border-r border-zinc-200 bg-white shadow-lg md:static md:z-auto md:shadow-none ${
+          className={`absolute inset-y-0 left-0 z-30 w-80 max-w-[85vw] overflow-y-auto border-r border-zinc-200 bg-page shadow-lg md:static md:z-auto md:shadow-none ${
             drawerOpen ? "" : "hidden"
           }`}
         >

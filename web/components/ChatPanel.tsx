@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ChevronIcon, CopyIcon, RefreshIcon, SendIcon, ShortenIcon, SparkleIcon } from "@/components/icons";
+import { FileText } from "lucide-react";
+import { CopyIcon, RefreshIcon, SendIcon, ShortenIcon, SparkleIcon } from "@/components/icons";
 import { apiStream } from "@/lib/api";
 
 type Citation = {
@@ -263,22 +264,24 @@ function PillButton({
   );
 }
 
-// Answer text with inline [n] badges, followed by the context cards for the cited sources.
+// Answer text with inline [n] badges, followed by one compact source chip per cited file.
 function AnswerBody({ text, turnIndex, citations }: { text: string; turnIndex: number; citations: Citation[] }) {
-  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const [highlighted, setHighlighted] = useState<string | null>(null);
 
-  const toggle = (n: number) =>
-    setExpanded((open) => {
-      const next = new Set(open);
-      if (next.has(n)) next.delete(n);
-      else next.add(n);
-      return next;
-    });
+  // Clear the chip highlight shortly after an [n] badge is clicked.
+  useEffect(() => {
+    if (!highlighted) return;
+    const timer = setTimeout(() => setHighlighted(null), 1500);
+    return () => clearTimeout(timer);
+  }, [highlighted]);
 
-  // Clicking [n] in the text opens that source's card and scrolls to it.
-  const openSource = (n: number) => {
-    setExpanded((open) => new Set(open).add(n));
-    document.getElementById(`source-${turnIndex}-${n}`)?.scrollIntoView({ block: "nearest" });
+  const sources = groupByFile(citations);
+  const chipId = (documentId: string) => `source-${turnIndex}-${documentId}`;
+
+  // Clicking [n] in the text scrolls to that file's chip and briefly highlights it.
+  const showSource = (documentId: string) => {
+    setHighlighted(documentId);
+    document.getElementById(chipId(documentId))?.scrollIntoView({ block: "nearest" });
   };
 
   // While streaming, "[1, 3]" hasn't been cleaned up by the server yet, so split it into "[1][3]" here too.
@@ -288,7 +291,7 @@ function AnswerBody({ text, turnIndex, citations }: { text: string; turnIndex: n
       .map((n) => `[${n.trim()}]`)
       .join(""),
   );
-  const cited = new Set(citations.map((c) => c.n));
+  const byNumber = new Map(citations.map((c) => [c.n, c]));
 
   return (
     <>
@@ -297,14 +300,15 @@ function AnswerBody({ text, turnIndex, citations }: { text: string; turnIndex: n
           const match = part.match(/^\[(\d+)\]$/);
           if (!match) return <span key={i}>{part}</span>;
           const n = Number(match[1]);
+          const citation = byNumber.get(n);
           // Before citations arrive (or for an unknown number) show plain text, not a dead button.
-          if (!cited.has(n)) return <span key={i}>{part}</span>;
+          if (!citation) return <span key={i}>{part}</span>;
           return (
             <button
               key={i}
               type="button"
-              onClick={() => openSource(n)}
-              aria-label={`Source ${n}`}
+              onClick={() => showSource(citation.documentId)}
+              aria-label={`Source ${n}: ${citation.documentName}`}
               className="mx-0.5 rounded-md border border-info/30 bg-info/10 px-1.5 align-baseline text-xs font-semibold text-brand hover:bg-info/20"
             >
               {n}
@@ -313,17 +317,16 @@ function AnswerBody({ text, turnIndex, citations }: { text: string; turnIndex: n
         })}
       </p>
 
-      {citations.length > 0 && (
-        <div className="mt-4 space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Sources</p>
-          <ul className="grid gap-2 sm:grid-cols-2">
-            {citations.map((c) => (
-              <ContextCard
-                key={c.n}
-                citation={c}
-                id={`source-${turnIndex}-${c.n}`}
-                open={expanded.has(c.n)}
-                onToggle={() => toggle(c.n)}
+      {sources.length > 0 && (
+        <div className="mt-4">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-muted">Sources</p>
+          <ul className="flex flex-wrap gap-2">
+            {sources.map((source) => (
+              <SourceChip
+                key={source.documentId}
+                id={chipId(source.documentId)}
+                source={source}
+                highlighted={highlighted === source.documentId}
               />
             ))}
           </ul>
@@ -333,45 +336,65 @@ function AnswerBody({ text, turnIndex, citations }: { text: string; turnIndex: n
   );
 }
 
-// A small card per source: document name, location, and a snippet that expands to the full chunk.
-function ContextCard({
-  citation,
-  id,
-  open,
-  onToggle,
-}: {
-  citation: Citation;
-  id: string;
-  open: boolean;
-  onToggle: () => void;
-}) {
+type Source = {
+  documentId: string;
+  documentName: string;
+  numbers: number[]; // the [n] markers that point to this file
+  locations: string[];
+  best: Citation; // the most similar chunk from this file
+};
+
+// One entry per file, in order of first citation. The snippet comes from the best-matching chunk.
+function groupByFile(citations: Citation[]): Source[] {
+  const sources = new Map<string, Source>();
+  for (const c of citations) {
+    const source = sources.get(c.documentId);
+    if (!source) {
+      sources.set(c.documentId, {
+        documentId: c.documentId,
+        documentName: c.documentName,
+        numbers: [c.n],
+        locations: [c.location],
+        best: c,
+      });
+      continue;
+    }
+    source.numbers.push(c.n);
+    if (!source.locations.includes(c.location)) source.locations.push(c.location);
+    if (c.similarity > source.best.similarity) source.best = c;
+  }
+  return [...sources.values()];
+}
+
+// First ~120 characters of the chunk, cut at a word boundary.
+function snippet(content: string, max = 120) {
+  const flat = content.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
+
+// A compact chip: file icon, name and [n] numbers, plus a two-line snippet.
+// The location (page / rows / path) is only in the tooltip.
+function SourceChip({ id, source, highlighted }: { id: string; source: Source; highlighted: boolean }) {
   return (
-    <li id={id} className={`rounded-xl border bg-zinc-50 ${open ? "border-brand/40 sm:col-span-2" : "border-zinc-200"}`}>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        aria-controls={`${id}-text`}
-        className="flex w-full items-start gap-2 rounded-xl p-3 text-left"
-      >
-        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-info/10 text-xs font-semibold text-brand">
-          {citation.n}
+    <li
+      id={id}
+      title={`${source.documentName}: ${source.locations.join(", ")}`}
+      className={`w-60 max-w-full rounded-lg border bg-white px-3 py-2 text-xs transition-shadow ${
+        highlighted ? "border-brand ring-2 ring-brand/30" : "border-gray-200"
+      }`}
+    >
+      <div className="flex items-center gap-1.5">
+        <FileText size={14} aria-hidden="true" className="shrink-0 text-brand" />
+        <span className="min-w-0 flex-1 truncate font-semibold text-ink">{source.documentName}</span>
+        <span className="shrink-0 font-semibold text-brand">
+          <span className="sr-only">Cited as </span>
+          {source.numbers.map((n) => `[${n}]`).join("")}
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs font-semibold text-ink">{citation.documentName}</span>
-          <span className="block text-xs text-ink-muted">{citation.location}</span>
-          {!open && <span className="mt-1 line-clamp-2 block text-xs text-ink-muted">{citation.content}</span>}
-        </span>
-        <ChevronIcon className={`mt-0.5 h-4 w-4 shrink-0 text-ink-muted ${open ? "rotate-180" : ""}`} />
-      </button>
-      {open && (
-        <blockquote
-          id={`${id}-text`}
-          className="mx-3 mb-3 max-h-72 overflow-y-auto whitespace-pre-wrap border-l-2 border-info/40 pl-3 text-xs leading-relaxed text-ink-muted"
-        >
-          {citation.content}
-        </blockquote>
-      )}
+      </div>
+      <p className="mt-1 line-clamp-2 text-gray-500">{snippet(source.best.content)}</p>
     </li>
   );
 }

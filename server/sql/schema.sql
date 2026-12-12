@@ -21,6 +21,11 @@ create table if not exists public.documents (
 
 create index if not exists documents_user_name_idx on public.documents (user_id, name);
 
+-- 2a. File size and chunk count, shown in the document list. Added after launch, so existing
+--     rows are back-filled from Storage (file size) and the chunks table. Safe to re-run.
+alter table public.documents add column if not exists size_bytes  bigint;
+alter table public.documents add column if not exists chunk_count int;
+
 -- 3. Chunks: pieces of a document's text, each with its location and embedding.
 --    location is human-readable and used in citations: "page 3" (PDF/TXT/MD),
 --    "rows 51–100" (CSV), or a top-level JSON path such as "$.users".
@@ -55,6 +60,16 @@ create index if not exists chunks_user_id_idx on public.chunks (user_id);
 -- HNSW index for fast cosine-similarity search
 create index if not exists chunks_embedding_idx
   on public.chunks using hnsw (embedding extensions.vector_cosine_ops);
+
+-- 3a-2. Back-fill size_bytes and chunk_count for documents uploaded before 2a.
+update public.documents d
+set size_bytes = (o.metadata->>'size')::bigint
+from storage.objects o
+where o.bucket_id = 'documents' and o.name = d.storage_path and d.size_bytes is null;
+
+update public.documents d
+set chunk_count = (select count(*) from public.chunks c where c.document_id = d.id)
+where d.status = 'ready' and d.chunk_count is null;
 
 -- 3b. Table privileges. Newer Supabase projects don't grant these automatically.
 --     service_role (the Express server) gets full access; signed-in users get read-only
@@ -129,11 +144,14 @@ $$;
 revoke execute on function public.match_chunks(extensions.vector, uuid, int) from public, anon, authenticated;
 grant  execute on function public.match_chunks(extensions.vector, uuid, int) to service_role;
 
--- 6. Private storage bucket: 20 MB max, PDF / TXT / MD / CSV / JSON only
+-- 6. Private storage bucket: 20 MB max, PDF / TXT / MD / CSV / JSON / HTML / DOCX only
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'documents', 'documents', false, 20971520,
-  array['application/pdf', 'text/plain', 'text/markdown', 'text/csv', 'application/json']
+  array[
+    'application/pdf', 'text/plain', 'text/markdown', 'text/csv', 'application/json', 'text/html',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  ]
 )
 on conflict (id) do update set
   public             = excluded.public,
